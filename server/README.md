@@ -11,3 +11,5 @@ Run the server from this directory with `go run .`. It listens on port 8080 by d
 Point the mobile app at the deployed HTTPS server using `--dart-define=SIMITIFY_CATALOG_URL=https://your-host/api`. The iOS share extension uses its Xcode `SIMITIFY_CATALOG_URL` build setting. For local Android emulator development, use `http://10.0.2.2:8080/api` with a debug build configured to allow local cleartext traffic. A physical device must be able to reach the server, and production mobile builds require HTTPS.
 
 The server accepts network links and writes downloaded files to its local storage. Run it on a trusted network or put authentication and access controls in front of it before exposing it publicly.
+
+To have the server install its own media tools on startup, run `go run . -download-tools`. It downloads yt-dlp and a static FFmpeg build into `SIMITIFY_DATA_DIR/bin`, verifies the publishers' checksums, and uses those executables for media processing. This option supports Linux amd64 and arm64 and requires `xz` on PATH. Existing working copies are reused on later starts. Without the option, the server uses tools on PATH.

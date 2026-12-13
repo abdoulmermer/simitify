@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -361,12 +362,19 @@ func (s *store) download(link, requestedKind string) (*item, error) {
 	return &item{ID: id, Title: title, Artist: artist, Album: m.Album, Kind: kind, Format: format, Duration: int64(m.Duration * 1000), Media: "/media/" + id + "/media." + format, Artwork: artwork, Revision: 1}, nil
 }
 func main() {
+	downloadTools := flag.Bool("download-tools", false, "Download yt-dlp and FFmpeg into the data directory")
+	flag.Parse()
 	root := os.Getenv("SIMITIFY_DATA_DIR")
 	if root == "" {
 		root = "data"
 	}
 	if err := os.MkdirAll(filepath.Join(root, "media"), 0755); err != nil {
 		log.Fatal(err)
+	}
+	if *downloadTools {
+		if err := setupTools(root); err != nil {
+			log.Fatalf("setting up media tools: %v", err)
+		}
 	}
 	s := &store{root: root, wake: make(chan struct{}, 1)}
 	data, err := os.ReadFile(filepath.Join(root, "catalog.json"))
@@ -385,6 +393,9 @@ func main() {
 	mux.HandleFunc("/api/", s.catalog)
 	mux.HandleFunc("/media/", s.files)
 	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
 	address := os.Getenv("SIMITIFY_LISTEN")
 	if address == "" {
 		address = fmt.Sprintf(":%s", port)
