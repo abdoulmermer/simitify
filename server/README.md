@@ -6,6 +6,8 @@ Run the server from this directory with `go run .`. It listens on port 8080 by d
 
 `POST /api/create` accepts `{"url":"https://example.com/video","kind":"audio"}` and returns HTTP 202 after the job has been saved. Processing continues in the background. The server retries pending jobs on restart. A failed link can be submitted again to retry it. Set `kind` to `audio` for music or `video` for video. Each URL and kind is deduplicated separately. Requests without a kind retain automatic format detection.
 
+`GET /data` shows a browsable tree of files in the server data directory.
+
 `GET /api` returns completed items as `{"items":[...]}`, matching the mobile app. The returned `media` and optional `artwork` URLs serve the files under `/media/`. Failed and pending jobs are recorded in `data/catalog.json` and are omitted from sync until processing succeeds.
 
 Point the mobile app at the deployed HTTPS server using `--dart-define=SIMITIFY_CATALOG_URL=https://your-host/api`. The iOS share extension uses its Xcode `SIMITIFY_CATALOG_URL` build setting. For local Android emulator development, use `http://10.0.2.2:8080/api` with a debug build configured to allow local cleartext traffic. A physical device must be able to reach the server, and production mobile builds require HTTPS.
