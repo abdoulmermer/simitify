@@ -18,3 +18,14 @@ To have the server install its own media tools on startup, run `SIMITIFY_DOWNLOA
 
 
 To enable remote commands, set a strong `SIMITIFY_COMMAND_PASSWORD` before starting the server. The endpoint is disabled when this variable is empty. Send a `POST /api/command` request with the header `Authorization: Bearer YOUR_PASSWORD` and JSON such as `{"command":"cat /etc/os-release; uname -m"}`. The JSON response contains combined output, the exit code, and whether output was truncated. Commands run through `/bin/sh` as the server user, with a 30-second timeout and a 1 MiB output limit. This is not an SSH connection or interactive terminal. Use HTTPS and restrict access to trusted clients: anyone with the password can run commands with the server's privileges.
+
+To supply authenticated yt-dlp cookies, export them in Netscape cookies.txt format and upload the file with the same password used for the command endpoint:
+
+```sh
+curl -X PUT https://YOUR_SERVER/api/cookies \
+  -H "Authorization: Bearer YOUR_PASSWORD" \
+  -H "Content-Type: text/plain" \
+  --data-binary @cookies.txt
+```
+
+The endpoint is disabled unless `SIMITIFY_COMMAND_PASSWORD` is set. It replaces `SIMITIFY_DATA_DIR/cookies.txt`, limits uploads to 2 MiB, and creates the file with owner-only permissions. yt-dlp uses the file for metadata and media downloads whenever it exists. Cookies grant access to your accounts; use HTTPS and restrict access to trusted clients. Remove the file from the data directory to stop using cookies.

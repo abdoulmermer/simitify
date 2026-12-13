@@ -31,9 +31,16 @@ func (o *limitedOutput) Write(p []byte) (int, error) {
 	return n, nil
 }
 
+func authorizedBearer(r *http.Request, password string) bool {
+	const prefix = "Bearer "
+	auth := r.Header.Get("Authorization")
+	expected := sha256.Sum256([]byte(password))
+	provided := sha256.Sum256([]byte(strings.TrimPrefix(auth, prefix)))
+	return strings.HasPrefix(auth, prefix) && subtle.ConstantTimeCompare(provided[:], expected[:]) == 1
+}
+
 // commandHandler runs commands as the server's operating-system user.
 func commandHandler(password string) http.HandlerFunc {
-	expected := sha256.Sum256([]byte(password))
 	return func(w http.ResponseWriter, r *http.Request) {
 		if password == "" {
 			http.NotFound(w, r)
@@ -44,10 +51,7 @@ func commandHandler(password string) http.HandlerFunc {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		const prefix = "Bearer "
-		auth := r.Header.Get("Authorization")
-		provided := sha256.Sum256([]byte(strings.TrimPrefix(auth, prefix)))
-		if !strings.HasPrefix(auth, prefix) || subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
+		if !authorizedBearer(r, password) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

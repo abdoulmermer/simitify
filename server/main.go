@@ -239,7 +239,13 @@ func (s *store) work() {
 		}
 	}
 }
-func run(ctx context.Context, args ...string) ([]byte, error) {
+func (s *store) run(ctx context.Context, args ...string) ([]byte, error) {
+	cookies := filepath.Join(s.root, "cookies.txt")
+	if _, err := os.Stat(cookies); err == nil {
+		args = append([]string{"--cookies", cookies}, args...)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("checking cookies: %w", err)
+	}
 	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
 	out, err := cmd.Output()
 	if err != nil {
@@ -254,7 +260,7 @@ func run(ctx context.Context, args ...string) ([]byte, error) {
 func (s *store) download(link, requestedKind string) (*item, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	out, err := run(ctx, "--ignore-config", "--no-playlist", "--no-warnings", "--dump-single-json", "--", link)
+	out, err := s.run(ctx, "--ignore-config", "--no-playlist", "--no-warnings", "--dump-single-json", "--", link)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +302,7 @@ func (s *store) download(link, requestedKind string) (*item, error) {
 		args = append(args, "-x", "--audio-format", "m4a")
 	}
 	args = append(args, "--", link)
-	if _, err = run(ctx, args...); err != nil {
+	if _, err = s.run(ctx, args...); err != nil {
 		return nil, err
 	}
 	media := filepath.Join(temp, "media."+format)
@@ -404,6 +410,7 @@ func main() {
 	mux.HandleFunc("/data/", s.dataTree)
 	mux.HandleFunc("/api/create", s.create)
 	mux.HandleFunc("/api/command", commandHandler(os.Getenv("SIMITIFY_COMMAND_PASSWORD")))
+	mux.HandleFunc("/api/cookies", cookieHandler(root, os.Getenv("SIMITIFY_COMMAND_PASSWORD")))
 	mux.HandleFunc("/api", s.catalog)
 	mux.HandleFunc("/api/", s.catalog)
 	mux.HandleFunc("/media/", s.files)
