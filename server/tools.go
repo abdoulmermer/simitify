@@ -45,7 +45,29 @@ func defaultToolSources() (toolSources, error) {
 	}, nil
 }
 
-func fetchToolFile(ctx context.Context, client *http.Client, address, destination string, maxSize int64) error {
+type downloadProgress struct {
+	writer  io.Writer
+	name    string
+	total   int64
+	written int64
+	lastLog time.Time
+}
+
+func (p *downloadProgress) Write(data []byte) (int, error) {
+	n, err := p.writer.Write(data)
+	p.written += int64(n)
+	if time.Since(p.lastLog) >= 5*time.Second {
+		if p.total > 0 {
+			log.Printf("tool setup: downloading %s: %d / %d bytes", p.name, p.written, p.total)
+		} else {
+			log.Printf("tool setup: downloading %s: %d bytes", p.name, p.written)
+		}
+		p.lastLog = time.Now()
+	}
+	return n, err
+}
+
+func fetchToolFile(ctx context.Context, client *http.Client, address, destination, name string, maxSize int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return err
@@ -62,7 +84,8 @@ func fetchToolFile(ctx context.Context, client *http.Client, address, destinatio
 	if err != nil {
 		return err
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(resp.Body, maxSize+1))
+	progress := &downloadProgress{writer: f, name: name, total: resp.ContentLength, lastLog: time.Now()}
+	n, copyErr := io.Copy(progress, io.LimitReader(resp.Body, maxSize+1))
 	closeErr := f.Close()
 	if copyErr != nil {
 		return copyErr
@@ -73,6 +96,7 @@ func fetchToolFile(ctx context.Context, client *http.Client, address, destinatio
 	if n == 0 || n > maxSize {
 		return fmt.Errorf("download %s has invalid size", address)
 	}
+	log.Printf("tool setup: downloaded %s (%d bytes)", name, n)
 	return nil
 }
 
@@ -194,31 +218,36 @@ func installTools(ctx context.Context, root string, sources toolSources, client 
 	archive := filepath.Join(stage, "ffmpeg.tar.xz")
 	ffSum := filepath.Join(stage, "ffmpeg.md5")
 	for _, download := range []struct {
-		url, file string
-		limit     int64
+		url, file, name string
+		limit           int64
 	}{
-		{sources.ytSums, ytSums, 1 << 20},
-		{sources.ytURL, yt, 128 << 20},
-		{sources.ffSum, ffSum, 1 << 20},
-		{sources.ffURL, archive, 256 << 20},
+		{sources.ytSums, ytSums, "yt-dlp checksums", 1 << 20},
+		{sources.ytURL, yt, "yt-dlp", 128 << 20},
+		{sources.ffSum, ffSum, "FFmpeg checksum", 1 << 20},
+		{sources.ffURL, archive, "FFmpeg archive", 256 << 20},
 	} {
-		if err := fetchToolFile(ctx, client, download.url, download.file, download.limit); err != nil {
-			return "", err
+		log.Printf("tool setup: downloading %s", download.name)
+		if err := fetchToolFile(ctx, client, download.url, download.file, download.name, download.limit); err != nil {
+			return "", fmt.Errorf("downloading %s: %w", download.name, err)
 		}
 	}
+	log.Print("tool setup: verifying yt-dlp checksum")
 	if err := checksumFile(yt, ytSums, sources.ytName, "sha256"); err != nil {
 		return "", err
 	}
+	log.Print("tool setup: verifying FFmpeg archive checksum")
 	if err := checksumFile(archive, ffSum, path.Base(sources.ffURL), "md5"); err != nil {
 		return "", err
 	}
 	if err := os.Chmod(yt, 0755); err != nil {
 		return "", err
 	}
+	log.Print("tool setup: extracting FFmpeg and ffprobe")
 	if err := extractFFmpeg(ctx, archive, stage); err != nil {
 		return "", err
 	}
 	for _, name := range []string{"yt-dlp", "ffmpeg", "ffprobe"} {
+		log.Printf("tool setup: checking %s", name)
 		versionArg := "-version"
 		if name == "yt-dlp" {
 			versionArg = "--version"
@@ -227,6 +256,7 @@ func installTools(ctx context.Context, root string, sources toolSources, client 
 			return "", fmt.Errorf("checking %s: %s: %w", name, strings.TrimSpace(string(out)), err)
 		}
 	}
+	log.Printf("tool setup: installing tools into %s", bin)
 	for _, name := range []string{"yt-dlp", "ffmpeg", "ffprobe"} {
 		if err := os.Rename(filepath.Join(stage, name), filepath.Join(bin, name)); err != nil {
 			return "", err
@@ -243,6 +273,7 @@ func setupTools(root string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	bin := filepath.Join(root, "bin")
+	log.Printf("tool setup: checking existing tools in %s", bin)
 	ready := true
 	for _, name := range []string{"yt-dlp", "ffmpeg", "ffprobe"} {
 		versionArg := "-version"
@@ -255,15 +286,21 @@ func setupTools(root string) error {
 		}
 	}
 	if !ready {
-		log.Print("Downloading yt-dlp and FFmpeg into ", bin)
+		log.Print("tool setup: existing tools are missing or unusable; downloading replacements")
 		bin, err = installTools(ctx, root, sources, &http.Client{Timeout: 8 * time.Minute})
 		if err != nil {
 			return err
 		}
+	} else {
+		log.Print("tool setup: reusing existing tools")
 	}
 	bin, err = filepath.Abs(bin)
 	if err != nil {
 		return err
 	}
-	return os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		return err
+	}
+	log.Printf("tool setup: complete; media jobs can start (tools in %s)", bin)
+	return nil
 }

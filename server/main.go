@@ -360,6 +360,21 @@ func (s *store) download(link, requestedKind string) (*item, error) {
 	}
 	return &item{ID: id, Title: title, Artist: artist, Album: m.Album, Kind: kind, Format: format, Duration: int64(m.Duration * 1000), Media: "/media/" + id + "/media." + format, Artwork: artwork, Revision: 1}, nil
 }
+
+// startBackgroundWorker keeps the HTTP server responsive while tools are prepared.
+// Jobs remain pending if setup fails, and will be retried on the next restart.
+func startBackgroundWorker(setup func() error, work func()) {
+	go func() {
+		if setup != nil {
+			if err := setup(); err != nil {
+				log.Printf("setting up media tools: %v; media jobs will remain pending until restart", err)
+				return
+			}
+		}
+		work()
+	}()
+}
+
 func main() {
 	downloadTools := os.Getenv("SIMITIFY_DOWNLOAD_TOOLS")
 	root := os.Getenv("SIMITIFY_DATA_DIR")
@@ -368,11 +383,6 @@ func main() {
 	}
 	if err := os.MkdirAll(filepath.Join(root, "media"), 0755); err != nil {
 		log.Fatal(err)
-	}
-	if downloadTools == "true" {
-		if err := setupTools(root); err != nil {
-			log.Fatalf("setting up media tools: %v", err)
-		}
 	}
 	s := &store{root: root, wake: make(chan struct{}, 1)}
 	data, err := os.ReadFile(filepath.Join(root, "catalog.json"))
@@ -383,7 +393,11 @@ func main() {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		log.Fatal(err)
 	}
-	go s.work()
+	var setup func() error
+	if downloadTools == "true" {
+		setup = func() error { return setupTools(root) }
+	}
+	startBackgroundWorker(setup, s.work)
 	s.notify()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/data", s.dataTree)

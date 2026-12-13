@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCreateAndCatalogPersistence(t *testing.T) {
@@ -187,5 +189,43 @@ printf 'data' > "$output"
 	}
 	if _, err := s.download("https://example.com/high-resolution", "video"); err == nil || !strings.Contains(err.Error(), "720p") {
 		t.Fatalf("expected an oversized video to be rejected, got %v", err)
+	}
+}
+
+func TestBackgroundWorkerWaitsForTools(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	worked := make(chan struct{})
+	startBackgroundWorker(func() error {
+		close(started)
+		<-release
+		return nil
+	}, func() { close(worked) })
+	<-started
+	select {
+	case <-worked:
+		t.Fatal("worker ran before tool setup completed")
+	default:
+	}
+	close(release)
+	select {
+	case <-worked:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not start after tool setup")
+	}
+}
+
+func TestBackgroundWorkerDoesNotRunAfterSetupFailure(t *testing.T) {
+	setupFinished := make(chan struct{})
+	worked := make(chan struct{}, 1)
+	startBackgroundWorker(func() error {
+		defer close(setupFinished)
+		return errors.New("installation failed")
+	}, func() { worked <- struct{}{} })
+	<-setupFinished
+	select {
+	case <-worked:
+		t.Fatal("worker ran after tool setup failed")
+	case <-time.After(50 * time.Millisecond):
 	}
 }
