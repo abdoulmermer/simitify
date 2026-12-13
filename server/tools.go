@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/ulikunitz/xz"
 )
 
 type toolSources struct {
@@ -116,25 +118,36 @@ func checksumFile(file, sums, name, algorithm string) error {
 	return nil
 }
 
-func extractFFmpeg(ctx context.Context, archive, dir string) error {
-	cmd := exec.CommandContext(ctx, "xz", "-dc", archive)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("xz is required to extract FFmpeg: %w", err)
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
 	}
-	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("starting xz: %w", err)
+	return r.reader.Read(p)
+}
+
+func extractFFmpeg(ctx context.Context, archive, dir string) error {
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	decompressed, err := xz.NewReader(contextReader{ctx: ctx, reader: f})
+	if err != nil {
+		return fmt.Errorf("opening FFmpeg archive: %w", err)
 	}
 	found := map[string]bool{}
-	reader := tar.NewReader(stdout)
+	reader := tar.NewReader(decompressed)
 	for {
 		header, readErr := reader.Next()
 		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
 			return readErr
 		}
 		name := path.Base(header.Name)
@@ -142,26 +155,21 @@ func extractFFmpeg(ctx context.Context, archive, dir string) error {
 			continue
 		}
 		if header.Typeflag != tar.TypeReg || found[name] || header.Size <= 0 || header.Size > 256<<20 {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
 			return fmt.Errorf("invalid %s in FFmpeg archive", name)
 		}
-		f, openErr := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+		output, openErr := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
 		if openErr != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
 			return openErr
 		}
-		_, copyErr := io.Copy(f, reader)
-		closeErr := f.Close()
+		_, copyErr := io.Copy(output, reader)
+		closeErr := output.Close()
 		if copyErr != nil || closeErr != nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
 			return errors.Join(copyErr, closeErr)
 		}
 		found[name] = true
 	}
-	if err = cmd.Wait(); err != nil {
+	// Read the rest of the XZ stream to validate its footer and checksum.
+	if _, err := io.Copy(io.Discard, decompressed); err != nil {
 		return fmt.Errorf("extracting FFmpeg: %w", err)
 	}
 	if !found["ffmpeg"] || !found["ffprobe"] {

@@ -13,12 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/ulikunitz/xz"
 )
 
 func TestInstallToolsAndRejectBadChecksum(t *testing.T) {
-	if _, err := exec.LookPath("xz"); err != nil {
-		t.Skip("xz is required")
-	}
+	t.Setenv("PATH", t.TempDir())
 	var tarData bytes.Buffer
 	writer := tar.NewWriter(&tarData)
 	for _, name := range []string{"ffmpeg", "ffprobe"} {
@@ -33,12 +33,18 @@ func TestInstallToolsAndRejectBadChecksum(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	xz := exec.Command("xz", "-c")
-	xz.Stdin = bytes.NewReader(tarData.Bytes())
-	archive, err := xz.Output()
+	var compressed bytes.Buffer
+	xzWriter, err := xz.NewWriter(&compressed)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := xzWriter.Write(tarData.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := xzWriter.Close(); err != nil {
+		t.Fatal(err)
+	}
+	archive := compressed.Bytes()
 	ytdlp := []byte("#!/bin/sh\nexit 0\n")
 	ytHash := sha256.Sum256(ytdlp)
 	ffHash := md5.Sum(archive)
