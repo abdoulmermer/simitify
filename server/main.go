@@ -403,6 +403,7 @@ func main() {
 	mux.HandleFunc("/data", s.dataTree)
 	mux.HandleFunc("/data/", s.dataTree)
 	mux.HandleFunc("/api/create", s.create)
+	mux.HandleFunc("/api/command", commandHandler(os.Getenv("SIMITIFY_COMMAND_PASSWORD")))
 	mux.HandleFunc("/api", s.catalog)
 	mux.HandleFunc("/api/", s.catalog)
 	mux.HandleFunc("/media/", s.files)
