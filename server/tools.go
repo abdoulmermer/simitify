@@ -27,14 +27,25 @@ type toolSources struct {
 	ffURL, ffSum          string
 }
 
+// ytDLPAsset selects the musl build when its loader is available, as on Alpine.
+func ytDLPAsset(arch, root string) string {
+	loaderArch := "x86_64"
+	suffix := ""
+	if arch == "arm64" {
+		loaderArch = "aarch64"
+		suffix = "_aarch64"
+	}
+	if _, err := os.Stat(filepath.Join(root, "lib", "ld-musl-"+loaderArch+".so.1")); err == nil {
+		return "yt-dlp_musllinux" + suffix
+	}
+	return "yt-dlp_linux" + suffix
+}
+
 func defaultToolSources() (toolSources, error) {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {
 		return toolSources{}, fmt.Errorf("automatic downloads support Linux amd64 and arm64, got %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
-	ytName := "yt-dlp_linux"
-	if runtime.GOARCH == "arm64" {
-		ytName = "yt-dlp_linux_aarch64"
-	}
+	ytName := ytDLPAsset(runtime.GOARCH, "/")
 	ffName := "ffmpeg-release-" + runtime.GOARCH + "-static.tar.xz"
 	return toolSources{
 		ytURL:  "https://github.com/yt-dlp/yt-dlp/releases/latest/download/" + ytName,
@@ -273,6 +284,7 @@ func setupTools(root string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	bin := filepath.Join(root, "bin")
+	log.Printf("tool setup: selected %s for %s/%s", sources.ytName, runtime.GOOS, runtime.GOARCH)
 	log.Printf("tool setup: checking existing tools in %s", bin)
 	ready := true
 	for _, name := range []string{"yt-dlp", "ffmpeg", "ffprobe"} {

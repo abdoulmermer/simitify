@@ -79,3 +79,27 @@ func TestInstallToolsAndRejectBadChecksum(t *testing.T) {
 		t.Fatal("failed update replaced the installed tool", err)
 	}
 }
+
+func TestYtDLPAssetForLinuxRuntimes(t *testing.T) {
+	for _, tc := range []struct{ arch, loader, want string }{
+		{"amd64", "", "yt-dlp_linux"},
+		{"arm64", "", "yt-dlp_linux_aarch64"},
+		{"amd64", "ld-musl-x86_64.so.1", "yt-dlp_musllinux"},
+		{"arm64", "ld-musl-aarch64.so.1", "yt-dlp_musllinux_aarch64"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			root := t.TempDir()
+			if tc.loader != "" {
+				if err := os.Mkdir(filepath.Join(root, "lib"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "lib", tc.loader), []byte("loader"), 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := ytDLPAsset(tc.arch, root); got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
